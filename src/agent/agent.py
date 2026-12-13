@@ -14,7 +14,8 @@ class Agent:
     middlewares: List[Middleware] = field(default_factory=list)
     checkpointer: Optional[CheckPointer] = None
     thread_id: str = "default"
-    system_prompt: str = "You are a helpful assistant."
+    system_prompt: str = "你是一个智能助手，遇到无法直接回答的问题时，可以使用搜索工具查询相关信息，帮助用户解决问题。"
+    max_steps: int = 10
     context: List[Dict[str, Any]] = field(default_factory=list)
     checkPoint: Dict[str, Any] = field(default_factory=dict)
 
@@ -53,42 +54,33 @@ class Agent:
         if not self.context:
             self.context.append({"role": "system", "content": self.system_prompt})
 
-        # 2. Agent Start 拦截
-        curr_input = user_input
-        for mw in self.middlewares:
-            curr_input = mw.on_agent_start(curr_input)
-
-        self.context.append({"role": "user", "content": curr_input})
+        # 2. 添加用户输入
+        self.context.append({"role": "user", "content": user_input})
 
         while True:
-            # 3. LLM Request 拦截
-            curr_msgs = self.context
-            for mw in self.middlewares:
-                curr_msgs = mw.handle_llm_request(curr_msgs)
-
-            # 4. 调用模型
-            ai_msg = await call_model_async(curr_msgs, self.build_schemas())
-            
-            # 5. LLM Response 拦截
-            for mw in self.middlewares:
-                ai_msg = mw.handle_llm_response(ai_msg)
+            # 3. 直接调用模型
+            ai_msg = await call_model_async(self.context, self.build_schemas())
             
             self.context.append(ai_msg)
 
             # 检查是否有工具调用
             tool_calls = ai_msg.get("tool_calls")
-            if not tool_calls:
-                break
+            
+            # 持久化（确保对话历史被保存）
+            if self.checkpointer:
+                self.checkpointer.save(
+                    self.thread_id, 
+                    {"context": self.context, "checkPoint": self.checkPoint}
+                )
 
-            # 6. 执行工具调用
+            if not tool_calls:
+                return ai_msg.get("content") or ""
+
+            # 4. 执行工具调用
             for tool_call in tool_calls:
                 t_name = tool_call["function"]["name"]
                 t_args_str = tool_call["function"]["arguments"]
                 t_args = json.loads(t_args_str)
-                
-                # 7. Tool Request 拦截
-                for mw in self.middlewares:
-                    t_args = mw.handle_tool_request(t_name, t_args)
                 
                 # 查找并执行工具
                 try:
@@ -105,17 +97,3 @@ class Agent:
                     "tool_call_id": tool_call["id"],
                     "content": json.dumps(result, ensure_ascii=False)
                 })
-
-            # 8. 持久化状态
-            if self.checkpointer:
-                self.checkpointer.save(
-                    self.thread_id, 
-                    {"context": self.context, "checkPoint": self.checkPoint}
-                )
-
-        # 9. Agent End 拦截
-        final_output = self.context[-1].get("content") or ""
-        for mw in self.middlewares:
-            final_output = mw.on_agent_end(final_output)
-        
-        return final_output

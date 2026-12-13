@@ -15,6 +15,8 @@ async def call_model_async(messages: List[Dict], tools_schema: List[Dict]) -> Di
     """
     # 校验配置
     Config.validate()
+
+    print(f"Calling model with messages: {messages}")
     
     async with httpx.AsyncClient() as client:
         response = await client.post(
@@ -24,7 +26,8 @@ async def call_model_async(messages: List[Dict], tools_schema: List[Dict]) -> Di
                 "Content-Type": "application/json"
             },
             json={
-                "model": "deepseek-chat",
+                "model": "deepseek-flash",
+                "thinking": {"type": "disabled"},
                 "messages": messages,
                 "tools": tools_schema,
                 "tool_choice": "auto"

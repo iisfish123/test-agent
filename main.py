@@ -25,16 +25,16 @@ async def main():
                 parameters=tool_info["parameters"]
             ))
 
-        # 2. 实例化 Agent
+        
+            # 2. 实例化 Agent
         agent = Agent(tools=agent_tools)
-        
-        # 3. 测试查询
-        user_query = "查询用户10086的信息"
-        print(f"用户提问: {user_query}")
-        
-        # 4. 调用 invoke 方法 (异步)
-        answer = await agent.invoke(user_query)
-        print(f"Agent 回复: {answer}")
+        while True:
+            # 3. 测试查询
+            user_query = input("用户提问: ")
+            
+            # 4. 调用 invoke 方法 (异步)
+            answer = await agent.invoke(user_query)
+            print(f"Agent 回复: {answer}")
         
     except Exception as e:
         print(f"运行出错: {e}")

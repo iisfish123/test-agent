@@ -1,10 +1,6 @@
 import pytest
-import json
-import asyncio
 from typing import List, Dict, Any, Optional
 from src.agent.agent import Agent
-from src.agent.middleware import Middleware
-from src.agent.persistence import CheckPointer
 from src.tools.wrapper import FunctionTool
 
 # Mock LLM client
@@ -26,31 +22,6 @@ def mock_llm(monkeypatch):
         return await mock.call(messages, tools_schema)
     monkeypatch.setattr("src.agent.agent.call_model_async", mock_call)
     return mock
-
-# Mock Middleware
-class LoggingMiddleware:
-    def __init__(self):
-        self.logs = []
-
-    def on_agent_start(self, user_input: str) -> str:
-        self.logs.append(f"start: {user_input}")
-        return user_input
-
-    def handle_llm_request(self, messages: List[Dict]) -> List[Dict]:
-        self.logs.append(f"llm_req: {len(messages)} msgs")
-        return messages
-
-    def handle_llm_response(self, response: Dict) -> Dict:
-        self.logs.append(f"llm_res: {response.get('content')}")
-        return response
-
-    def handle_tool_request(self, name: str, args: Dict) -> Dict:
-        self.logs.append(f"tool_req: {name}")
-        return args
-
-    def on_agent_end(self, output: str) -> str:
-        self.logs.append(f"end: {output}")
-        return output
 
 # Mock CheckPointer
 class MemoryCheckPointer:
@@ -80,11 +51,9 @@ async def test_agent_full_flow(mock_llm):
         }
     )
 
-    mw = LoggingMiddleware()
     cp = MemoryCheckPointer()
     agent = Agent(
         tools=[weather_tool],
-        middlewares=[mw],
         checkpointer=cp,
         thread_id="test_thread"
     )
@@ -113,12 +82,6 @@ async def test_agent_full_flow(mock_llm):
     assert result == "The weather in Beijing is sunny."
     assert mock_llm.call_count == 2
     
-    # Check Middleware logs
-    assert any(log.startswith("start:") for log in mw.logs)
-    assert any(log.startswith("llm_req:") for log in mw.logs)
-    assert any(log.startswith("tool_req: get_weather") for log in mw.logs)
-    assert any(log.startswith("end:") for log in mw.logs)
-
     # Check Persistence
     state = cp.load("test_thread")
     assert state is not None
