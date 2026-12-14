@@ -1,11 +1,20 @@
 import json
-from typing import List, Dict, Optional, Any
+from typing import List, Dict, Optional, Any, Callable, Awaitable
 from dataclasses import dataclass, field
-from .types import Message, AgentState
-from .middleware import Middleware
-from .persistence import CheckPointer
-from ..tools.base import Tool
-from ..llm.client import call_model_async
+import enum
+from agent.types import Message, AgentState
+from agent.middleware import Middleware
+from agent.persistence import CheckPointer
+from tools.base import Tool
+from llm.client import call_model_async
+
+class AgentEvent(str, enum.Enum):
+    START = "agent_start"
+    LLM_START = "llm_start"
+    TOOL_START = "tool_start"
+    TOOL_END = "tool_end"
+    AGENT_END = "agent_end"
+    ERROR = "error"
 
 @dataclass
 class Agent:
@@ -33,16 +42,27 @@ class Agent:
             for t in self.tools
         ]
 
-    async def invoke(self, user_input: str) -> str:
+    async def invoke(
+        self, 
+        user_input: str, 
+        on_event: Optional[Callable[[AgentEvent, Any], Awaitable[None]]] = None
+    ) -> str:
         """
         异步调用 Agent 解决用户问题。
 
         Args:
             user_input: 用户输入的查询字符串
+            on_event: 事件回调函数
 
         Returns:
             str: Agent 的最终响应内容
         """
+        async def emit(event: AgentEvent, data: Any = None):
+            if on_event:
+                await on_event(event, data)
+
+        await emit(AgentEvent.START, {"user_input": user_input})
+
         # 1. 恢复状态
         if self.checkpointer:
             state = self.checkpointer.load(self.thread_id)
@@ -59,6 +79,7 @@ class Agent:
 
         while True:
             # 3. 直接调用模型
+            await emit(AgentEvent.LLM_START)
             ai_msg = await call_model_async(self.context, self.build_schemas())
             
             self.context.append(ai_msg)
@@ -74,13 +95,17 @@ class Agent:
                 )
 
             if not tool_calls:
-                return ai_msg.get("content") or ""
+                final_answer = ai_msg.get("content") or ""
+                await emit(AgentEvent.AGENT_END, {"content": final_answer})
+                return final_answer
 
             # 4. 执行工具调用
             for tool_call in tool_calls:
                 t_name = tool_call["function"]["name"]
                 t_args_str = tool_call["function"]["arguments"]
                 t_args = json.loads(t_args_str)
+                
+                await emit(AgentEvent.TOOL_START, {"tool_name": t_name, "arguments": t_args})
                 
                 # 查找并执行工具
                 try:
@@ -91,6 +116,8 @@ class Agent:
                         result = await tool(**t_args)
                 except Exception as e:
                     result = {"error": str(e)}
+                
+                await emit(AgentEvent.TOOL_END, {"tool_name": t_name, "output": result})
                 
                 self.context.append({
                     "role": "tool",

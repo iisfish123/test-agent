@@ -1,31 +1,630 @@
 <script setup lang="ts">
-const features = [
-  "Electron desktop shell",
-  "Vue 3 renderer",
-  "Vite-powered development",
-  "Ready to connect with app/engine"
-];
+import { computed, h, onMounted, ref, watch } from 'vue';
+import { Bubble, Conversations, Sender, ThoughtChain, XProvider } from 'ant-design-x-vue';
+import type { ConversationsProps, RoleType, ThoughtChainItemType } from 'ant-design-x-vue';
+import { Button, Tooltip, Tree } from 'ant-design-vue';
+import zhCN from 'ant-design-vue/es/locale/zh_CN';
+import {
+  AudioOutlined,
+  BulbOutlined,
+  DownOutlined,
+  FolderOutlined,
+  PaperClipOutlined,
+  PlusOutlined,
+  RobotOutlined,
+} from '@ant-design/icons-vue';
+
+const API_URL = 'http://localhost:8000/api/chat';
+const STORAGE_KEY = 'test-agent:sessions';
+// sse-starlette 使用 \r\n 作为分隔符，需同时兼容 \n
+const SSE_BOUNDARY = /\r\n\r\n|\n\n|\r\r/;
+
+type ThoughtStatus = 'loading' | 'success' | 'error';
+
+interface ThoughtItem {
+  key: string;
+  title: string;
+  description?: string;
+  status: ThoughtStatus;
+}
+
+interface ChatMessage {
+  key: string;
+  role: 'user' | 'ai';
+  content: string;
+  loading?: boolean;
+  thoughts: ThoughtItem[];
+}
+
+interface ChatSession {
+  key: string;
+  label: string;
+  threadId: string;
+  messages: ChatMessage[];
+}
+
+interface TreeNodeData {
+  title: string;
+  key: string;
+  isLeaf: boolean;
+  children?: TreeNodeData[];
+}
+
+const sessions = ref<ChatSession[]>([]);
+const activeKey = ref('');
+const running = ref(false);
+const draft = ref('');
+
+const workingDir = ref('');
+const showWorkspace = ref(true);
+const treeData = ref<TreeNodeData[]>([]);
+const expandedKeys = ref<string[]>([]);
+// 文件系统能力由 Electron preload 注入，纯浏览器环境下不可用
+const hasFsApi = typeof window !== 'undefined' && !!window.api;
+
+const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+const currentSession = computed(() => sessions.value.find((s) => s.key === activeKey.value));
+
+const roles: RoleType = {
+  ai: { placement: 'start' },
+  user: { placement: 'end' },
+};
+
+const bubbleItems = computed(() => {
+  const session = currentSession.value;
+  if (!session) return [];
+  return session.messages.map((message) => ({
+    key: message.key,
+    role: message.role,
+    content: message.content,
+    loading: message.loading,
+    ...(message.thoughts.length
+      ? {
+          footer: () =>
+            h(ThoughtChain, { items: message.thoughts as ThoughtChainItemType[], line: 'dashed' }),
+          footerPlacement: 'inner-start' as const,
+        }
+      : {}),
+  }));
+});
+
+const conversationItems = computed(() =>
+  sessions.value.map((session) => ({ key: session.key, label: session.label })),
+);
+
+const creation = {
+  label: '新建会话',
+  icon: () => h(PlusOutlined),
+  onClick: () => createSession(),
+};
+
+const conversationMenu: ConversationsProps['menu'] = (conversation) => ({
+  items: [{ key: 'delete', label: '删除会话', danger: true }],
+  onClick: ({ key }) => {
+    if (key === 'delete') deleteSession(conversation.key);
+  },
+});
+
+function createSession(label = '新会话') {
+  const session: ChatSession = { key: uid(), label, threadId: uid(), messages: [] };
+  sessions.value.unshift(session);
+  activeKey.value = session.key;
+  return session;
+}
+
+function deleteSession(key: string) {
+  const index = sessions.value.findIndex((session) => session.key === key);
+  if (index === -1) return;
+  sessions.value.splice(index, 1);
+  const next = sessions.value[0];
+  if (!next) {
+    createSession();
+    return;
+  }
+  if (activeKey.value === key) activeKey.value = next.key;
+}
+
+function handleActiveChange(key: string) {
+  activeKey.value = key;
+}
+
+async function listNodes(dir: string): Promise<TreeNodeData[]> {
+  const entries = await window.api.fs.listDir(dir);
+  return entries.map((entry) => ({
+    title: entry.name,
+    key: entry.path,
+    isLeaf: !entry.isDirectory,
+  }));
+}
+
+async function setWorkingDir(dir: string) {
+  workingDir.value = dir;
+  try {
+    const children = await listNodes(dir);
+    treeData.value = [
+      { title: dir.split('/').filter(Boolean).pop() ?? dir, key: dir, isLeaf: false, children },
+    ];
+    expandedKeys.value = [dir];
+  } catch {
+    treeData.value = [];
+  }
+}
+
+async function onLoadData(node: any) {
+  if (node.dataRef?.children) return;
+  try {
+    node.dataRef.children = await listNodes(node.key as string);
+  } catch {
+    node.dataRef.children = [];
+  }
+}
+
+async function chooseDirectory() {
+  if (!hasFsApi) return;
+  const dir = await window.api.dialog.selectDirectory();
+  if (dir) await setWorkingDir(dir);
+}
+
+function refreshWorkspace() {
+  if (workingDir.value) setWorkingDir(workingDir.value);
+}
+
+function settleThoughts(message: ChatMessage, status: ThoughtStatus) {
+  message.thoughts.forEach((thought) => {
+    if (thought.status === 'loading') thought.status = status;
+  });
+}
+
+function addThought(message: ChatMessage, thought: ThoughtItem) {
+  message.thoughts.forEach((item) => {
+    if (item.status === 'loading') item.status = 'success';
+  });
+  message.thoughts.push(thought);
+}
+
+function applyEvent(event: string, data: any, message: ChatMessage) {
+  switch (event) {
+    case 'agent_start':
+      addThought(message, { key: uid(), title: '接收任务', status: 'loading' });
+      break;
+    case 'llm_start':
+      addThought(message, { key: uid(), title: '模型推理中', status: 'loading' });
+      break;
+    case 'tool_start':
+      addThought(message, {
+        key: uid(),
+        title: `调用工具 ${data.tool_name}`,
+        description: JSON.stringify(data.arguments),
+        status: 'loading',
+      });
+      break;
+    case 'tool_end':
+      settleThoughts(message, 'success');
+      break;
+    case 'agent_end':
+      settleThoughts(message, 'success');
+      message.loading = false;
+      message.content = data.content ?? '';
+      break;
+    case 'error':
+      settleThoughts(message, 'error');
+      message.loading = false;
+      message.content = `发生错误：${data.message ?? data}`;
+      break;
+  }
+}
+
+async function runAgent(session: ChatSession, text: string, message: ChatMessage) {
+  const response = await fetch(API_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: text, thread_id: session.threadId }),
+  });
+
+  if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const chunks = buffer.split(SSE_BOUNDARY);
+    buffer = chunks.pop() ?? '';
+    for (const chunk of chunks) handleSseChunk(chunk, message);
+  }
+  if (buffer.trim()) handleSseChunk(buffer, message);
+}
+
+function handleSseChunk(chunk: string, message: ChatMessage) {
+  let event = 'message';
+  const dataLines: string[] = [];
+  for (const line of chunk.split(/\r\n|\r|\n/)) {
+    if (line.startsWith('event:')) event = line.slice(6).trim();
+    else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+  }
+  if (!dataLines.length) return;
+  try {
+    applyEvent(event, JSON.parse(dataLines.join('\n')), message);
+  } catch {
+    // 忽略无法解析的数据块
+  }
+}
+
+async function handleSubmit(value?: string) {
+  const text = (value ?? draft.value).trim();
+  if (!text || running.value) return;
+
+  draft.value = '';
+  const session = currentSession.value ?? createSession();
+  const userMessage: ChatMessage = { key: uid(), role: 'user', content: text, thoughts: [] };
+  const aiMessage: ChatMessage = { key: uid(), role: 'ai', content: '', loading: true, thoughts: [] };
+  session.messages.push(userMessage, aiMessage);
+  if (session.label === '新会话') session.label = text.slice(0, 18);
+
+  // push 后需从响应式数组中取回代理对象，直接改原始对象不会触发视图更新
+  const target = session.messages[session.messages.length - 1] ?? aiMessage;
+
+  running.value = true;
+  try {
+    await runAgent(session, text, target);
+  } catch (error: any) {
+    settleThoughts(target, 'error');
+    target.loading = false;
+    target.content = `请求失败：${error?.message ?? error}`;
+  } finally {
+    target.loading = false;
+    running.value = false;
+  }
+}
+
+watch(
+  sessions,
+  (value) => localStorage.setItem(STORAGE_KEY, JSON.stringify(value)),
+  { deep: true },
+);
+
+onMounted(async () => {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(parsed)) {
+      sessions.value = parsed.map((session: ChatSession) => ({
+        ...session,
+        messages: session.messages.map((message) => ({
+          ...message,
+          loading: false,
+          thoughts: message.thoughts ?? [],
+        })),
+      }));
+    }
+  } catch {
+    // 忽略损坏的本地缓存
+  }
+  const first = sessions.value[0];
+  if (!first) createSession();
+  else activeKey.value = first.key;
+
+  try {
+    const home = await window.api.fs.homeDir();
+    await setWorkingDir(home);
+  } catch {
+    workingDir.value = '';
+  }
+});
 </script>
 
 <template>
-  <main class="app-shell">
-    <section class="hero">
-      <p class="eyebrow">test-agent desktop</p>
-      <h1>Agent 桌面端入口已就绪</h1>
-      <p class="description">
-        当前桌面端已经使用 Electron、Vue3、Vite 和 TypeScript 初始化。下一步可以接入
-        app/engine 执行引擎，构建可视化 Agent 工作台。
-      </p>
-    </section>
+  <XProvider :locale="zhCN">
+    <div class="layout">
+      <aside class="sidebar">
+        <div class="brand">
+          <span class="brand-dot"></span>
+          <span>Agent 工作台</span>
+        </div>
+        <Conversations
+          class="conversations"
+          :items="conversationItems"
+          :active-key="activeKey"
+          :creation="creation"
+          :menu="conversationMenu"
+          @active-change="handleActiveChange"
+        />
+      </aside>
 
-    <section class="cards">
-      <article
-        v-for="feature in features"
-        :key="feature"
-        class="card"
-      >
-        {{ feature }}
-      </article>
-    </section>
-  </main>
+      <main class="chat">
+        <header class="chat-header">
+          <div class="chat-title">{{ currentSession?.label ?? '新会话' }}</div>
+          <div class="chat-status" :class="{ running }">
+            {{ running ? 'Agent 正在工作…' : '就绪' }}
+          </div>
+        </header>
+
+        <section class="chat-body">
+          <Bubble.List
+            v-if="currentSession?.messages.length"
+            class="bubble-list"
+            :roles="roles"
+            :items="bubbleItems"
+          />
+          <div v-else class="empty">
+            <RobotOutlined class="empty-icon" />
+            <p class="empty-title">开始新的对话</p>
+            <p class="empty-desc">支持联网搜索与本地文件读写，直接描述你的需求即可。</p>
+          </div>
+        </section>
+
+        <footer class="chat-footer">
+          <Sender
+            v-model:value="draft"
+            :loading="running"
+            :suffix="false"
+            :auto-size="{ minRows: 2, maxRows: 6 }"
+            placeholder="输入内容，Enter 发送"
+            @submit="handleSubmit"
+          >
+            <template #footer="{ info }">
+              <div class="sender-toolbar">
+                <div class="sender-toolbar-left">
+                  <Tooltip title="上传文件（待实现）">
+                    <Button type="text" size="small">
+                      <PaperClipOutlined />
+                    </Button>
+                  </Tooltip>
+                  <Tooltip title="深度思考（待实现）">
+                    <Button type="text" size="small">
+                      <BulbOutlined />
+                    </Button>
+                  </Tooltip>
+                  <Tooltip title="语音输入（待实现）">
+                    <Button type="text" size="small">
+                      <AudioOutlined />
+                    </Button>
+                  </Tooltip>
+                </div>
+                <div class="sender-toolbar-right">
+                  <component :is="running ? info.components.LoadingButton : info.components.SendButton" />
+                </div>
+              </div>
+            </template>
+          </Sender>
+
+          <div class="workspace">
+            <button class="workspace-header" type="button" @click="showWorkspace = !showWorkspace">
+              <FolderOutlined />
+              <span class="workspace-label">工作目录</span>
+              <span class="workspace-path">{{ workingDir || '未选择' }}</span>
+              <DownOutlined class="workspace-arrow" :class="{ open: showWorkspace }" />
+            </button>
+
+            <div v-show="showWorkspace" class="workspace-body">
+              <div class="workspace-actions">
+                <Button size="small" :disabled="!hasFsApi" @click="chooseDirectory">选择目录</Button>
+                <Button
+                  size="small"
+                  type="text"
+                  :disabled="!hasFsApi || !workingDir"
+                  @click="refreshWorkspace"
+                >
+                  刷新
+                </Button>
+                <span v-if="!hasFsApi" class="workspace-hint">仅桌面端可用</span>
+              </div>
+              <div class="workspace-tree">
+                <Tree
+                  v-if="treeData.length"
+                  v-model:expanded-keys="expandedKeys"
+                  :tree-data="treeData"
+                  :load-data="onLoadData"
+                />
+                <div v-else class="workspace-empty">暂无目录内容</div>
+              </div>
+            </div>
+          </div>
+        </footer>
+      </main>
+    </div>
+  </XProvider>
 </template>
+
+<style scoped>
+.layout {
+  display: flex;
+  height: 100vh;
+  overflow: hidden;
+}
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  width: 260px;
+  flex-shrink: 0;
+  padding: 16px 12px;
+  border-inline-end: 1px solid #f0f0f0;
+  background: #fafafa;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 16px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.brand-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #1677ff;
+}
+
+.conversations {
+  flex: 1;
+  overflow-y: auto;
+}
+
+.chat {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 24px;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.chat-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.chat-status {
+  font-size: 13px;
+  color: #8c8c8c;
+}
+
+.chat-status.running {
+  color: #1677ff;
+}
+
+.chat-body {
+  flex: 1;
+  min-height: 0;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+}
+
+.bubble-list {
+  flex: 1;
+  height: 100%;
+}
+
+.empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #8c8c8c;
+}
+
+.empty-icon {
+  font-size: 40px;
+  color: #bfbfbf;
+}
+
+.empty-title {
+  margin: 16px 0 4px;
+  font-size: 16px;
+  color: #595959;
+}
+
+.empty-desc {
+  margin: 0;
+  font-size: 13px;
+}
+
+.chat-footer {
+  padding: 16px 24px 24px;
+  border-top: 1px solid #f0f0f0;
+}
+
+.sender-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+}
+
+.sender-toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sender-toolbar-right {
+  display: flex;
+  align-items: center;
+}
+
+.workspace {
+  margin-top: 12px;
+  border: 1px solid #f0f0f0;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.workspace-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: none;
+  background: #fafafa;
+  cursor: pointer;
+  font-size: 13px;
+  color: #595959;
+  text-align: start;
+}
+
+.workspace-label {
+  font-weight: 500;
+  color: #1f2329;
+}
+
+.workspace-path {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #8c8c8c;
+}
+
+.workspace-arrow {
+  transition: transform 0.2s;
+}
+
+.workspace-arrow.open {
+  transform: rotate(180deg);
+}
+
+.workspace-body {
+  padding: 8px;
+}
+
+.workspace-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.workspace-hint {
+  font-size: 12px;
+  color: #bfbfbf;
+}
+
+.workspace-tree {
+  max-height: 220px;
+  overflow: auto;
+}
+
+.workspace-empty {
+  padding: 16px;
+  text-align: center;
+  color: #bfbfbf;
+  font-size: 13px;
+}
+</style>

@@ -1,6 +1,6 @@
 import httpx
 from typing import List, Dict
-from ..config.config import Config
+from config.config import Config
 
 async def call_model_async(messages: List[Dict], tools_schema: List[Dict]) -> Dict:
     """

@@ -6,7 +6,8 @@
   "scripts": {
     "dev:desktop": "pnpm --filter desktop dev",
     "build:desktop": "pnpm --filter desktop build",
-    "dev:engine": "uv --project app/engine run python main.py",
-    "test:engine": "uv --project app/engine run pytest"
+    "run:api": "cd app/api && uv run python main.py",
+    "run:engine": "cd app/engine && uv run python main.py",
+    "test:engine": "cd app/engine && uv run pytest"
   }
 }

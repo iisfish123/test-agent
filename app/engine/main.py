@@ -6,12 +6,12 @@ from dotenv import load_dotenv
 # 加载环境变量
 load_dotenv()
 
-# 确保项目根目录在 PYTHONPATH 中
-sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+# 确保 src 目录在 path 中
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
 
-from src.agent.agent import Agent
-from src.tools.wrapper import FunctionTool
-from src.tools.registry import TOOLS
+from agent.agent import Agent
+from tools.wrapper import FunctionTool
+from tools.registry import TOOLS
 
 async def main():
     try:

@@ -1,0 +1,16 @@
+[project]
+name = "api"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.168.0",
+    "python-dotenv>=1.2.4",
+    "sse-starlette>=3.8.0",
+    "test-agent",
+    "uvicorn>=0.56.0",
+]
+
+[tool.uv.sources]
+test-agent = { path = "../engine", editable = true }

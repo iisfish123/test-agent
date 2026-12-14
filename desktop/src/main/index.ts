@@ -1,6 +1,32 @@
-import { app, BrowserWindow } from "electron";
+import { app, BrowserWindow, dialog, ipcMain } from "electron";
 import { join } from "node:path";
+import { homedir } from "node:os";
+import { readdir } from "node:fs/promises";
 import { electronApp, is, optimizer } from "@electron-toolkit/utils";
+
+function registerIpcHandlers(): void {
+  ipcMain.handle("fs:homeDir", () => homedir());
+
+  ipcMain.handle("fs:listDir", async (_event, dirPath: string) => {
+    const entries = await readdir(dirPath, { withFileTypes: true });
+    return entries
+      .map((entry) => ({
+        name: entry.name,
+        path: join(dirPath, entry.name),
+        isDirectory: entry.isDirectory()
+      }))
+      .sort(
+        (a, b) =>
+          Number(b.isDirectory) - Number(a.isDirectory) || a.name.localeCompare(b.name)
+      );
+  });
+
+  ipcMain.handle("dialog:selectDirectory", async () => {
+    const result = await dialog.showOpenDialog({ properties: ["openDirectory"] });
+    if (result.canceled || !result.filePaths.length) return null;
+    return result.filePaths[0];
+  });
+}
 
 function createWindow(): void {
   const mainWindow = new BrowserWindow({
@@ -11,7 +37,7 @@ function createWindow(): void {
     show: false,
     autoHideMenuBar: true,
     webPreferences: {
-      preload: join(__dirname, "../preload/index.js"),
+      preload: join(__dirname, "../preload/index.mjs"),
       sandbox: false
     }
   });
@@ -29,6 +55,8 @@ function createWindow(): void {
 
 app.whenReady().then(() => {
   electronApp.setAppUserModelId("com.test-agent.desktop");
+
+  registerIpcHandlers();
 
   app.on("browser-window-created", (_, window) => {
     optimizer.watchWindowShortcuts(window);

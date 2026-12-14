@@ -2,9 +2,13 @@ from pathlib import Path
 
 import pytest
 
-from src.filesystem.local import LocalFileSystem
-from src.tools.registry import TOOLS
-from src.tools.wrapper import FunctionTool
+import sys
+import os
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
+
+from filesystem.local import LocalFileSystem
+from tools.registry import TOOLS
+from tools.wrapper import FunctionTool
 
 
 def test_local_filesystem_reads_writes_edits_lists_globs_and_greps(tmp_path: Path):

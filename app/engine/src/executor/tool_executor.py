@@ -1,4 +1,4 @@
-from ..tools.registry import TOOLS
+from tools.registry import TOOLS
 
 def execute_tool(name: str, arguments: dict):
     """

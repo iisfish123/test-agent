@@ -1,6 +1,6 @@
 import httpx
-from ..config.config import Config
-from ..filesystem.local import LocalFileSystem
+from config.config import Config
+from filesystem.local import LocalFileSystem
 
 
 filesystem = LocalFileSystem()

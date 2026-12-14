@@ -1,7 +1,11 @@
 import pytest
 from typing import List, Dict, Any, Optional
-from src.agent.agent import Agent
-from src.tools.wrapper import FunctionTool
+import sys
+import os
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
+
+from agent.agent import Agent
+from tools.wrapper import FunctionTool
 
 # Mock LLM client
 class MockLLM:
@@ -20,7 +24,7 @@ def mock_llm(monkeypatch):
     mock = MockLLM()
     async def mock_call(messages, tools_schema):
         return await mock.call(messages, tools_schema)
-    monkeypatch.setattr("src.agent.agent.call_model_async", mock_call)
+    monkeypatch.setattr("agent.agent.call_model_async", mock_call)
     return mock
 
 # Mock CheckPointer
