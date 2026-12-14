@@ -5,9 +5,27 @@ build/
 dist/
 wheels/
 *.egg-info
+.pytest_cache/
 
 # Virtual environments
 .venv
 
 # Environment variables
 .env
+
+# Node dependencies
+node_modules/
+
+# Electron / Vite build outputs
+out/
+release/
+.vite/
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+!pnpm-lock.yaml
+
+# macOS
+.DS_Store
