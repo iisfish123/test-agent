@@ -13,11 +13,16 @@ import {
   PlusOutlined,
   RobotOutlined,
 } from '@ant-design/icons-vue';
+import MarkdownIt from 'markdown-it';
 
 const API_URL = 'http://localhost:8000/api/chat';
 const STORAGE_KEY = 'test-agent:sessions';
 // sse-starlette 使用 \r\n 作为分隔符，需同时兼容 \n
 const SSE_BOUNDARY = /\r\n\r\n|\n\n|\r\r/;
+
+// 关闭原始 HTML 渲染，避免消息内容注入；linkify 让裸链接可点
+const md = new MarkdownIt({ html: false, linkify: true, breaks: true });
+const renderMarkdown = (text: string) => md.render(text ?? '');
 
 type ThoughtStatus = 'loading' | 'success' | 'error';
 
@@ -349,7 +354,11 @@ onMounted(async () => {
             class="bubble-list"
             :roles="roles"
             :items="bubbleItems"
-          />
+          >
+            <template #content="{ item }">
+              <div class="md-body" v-html="renderMarkdown(item.content)" />
+            </template>
+          </Bubble.List>
           <div v-else class="empty">
             <RobotOutlined class="empty-icon" />
             <p class="empty-title">开始新的对话</p>
@@ -508,6 +517,103 @@ onMounted(async () => {
 .bubble-list {
   flex: 1;
   height: 100%;
+}
+
+/* Markdown 渲染样式（内容由 v-html 注入，需用 :deep 穿透作用域） */
+.md-body {
+  font-size: 14px;
+  line-height: 1.7;
+  word-break: break-word;
+}
+
+.md-body :deep(p) {
+  margin: 0 0 8px;
+}
+
+.md-body :deep(p:last-child) {
+  margin-bottom: 0;
+}
+
+.md-body :deep(h1),
+.md-body :deep(h2),
+.md-body :deep(h3),
+.md-body :deep(h4) {
+  margin: 12px 0 8px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.md-body :deep(h1) {
+  font-size: 20px;
+}
+
+.md-body :deep(h2) {
+  font-size: 18px;
+}
+
+.md-body :deep(h3) {
+  font-size: 16px;
+}
+
+.md-body :deep(ul),
+.md-body :deep(ol) {
+  margin: 0 0 8px;
+  padding-inline-start: 22px;
+}
+
+.md-body :deep(li) {
+  margin: 2px 0;
+}
+
+.md-body :deep(code) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  background: rgba(0, 0, 0, 0.06);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.md-body :deep(pre) {
+  margin: 0 0 8px;
+  padding: 12px;
+  border-radius: 8px;
+  background: #0d1117;
+  color: #e6edf3;
+  overflow-x: auto;
+}
+
+.md-body :deep(pre code) {
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font-size: 12.5px;
+}
+
+.md-body :deep(blockquote) {
+  margin: 0 0 8px;
+  padding: 4px 12px;
+  border-inline-start: 3px solid #d9d9d9;
+  color: #8c8c8c;
+}
+
+.md-body :deep(table) {
+  margin: 0 0 8px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.md-body :deep(th),
+.md-body :deep(td) {
+  border: 1px solid #e5e7eb;
+  padding: 6px 10px;
+}
+
+.md-body :deep(a) {
+  color: #1677ff;
+}
+
+.md-body :deep(img) {
+  max-width: 100%;
 }
 
 .empty {
