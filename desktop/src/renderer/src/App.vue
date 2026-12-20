@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, onMounted, ref, watch } from 'vue';
+import { computed, h, onMounted, ref } from 'vue';
 import { Bubble, Conversations, Sender, ThoughtChain, XProvider } from 'ant-design-x-vue';
 import type { ConversationsProps, RoleType, ThoughtChainItemType } from 'ant-design-x-vue';
 import { Button, Tooltip, Tree } from 'ant-design-vue';
@@ -14,9 +14,9 @@ import {
   RobotOutlined,
 } from '@ant-design/icons-vue';
 import MarkdownIt from 'markdown-it';
+import type { SessionMeta } from './env';
 
 const API_URL = 'http://localhost:8000/api/chat';
-const STORAGE_KEY = 'test-agent:sessions';
 // sse-starlette 使用 \r\n 作为分隔符，需同时兼容 \n
 const SSE_BOUNDARY = /\r\n\r\n|\n\n|\r\r/;
 
@@ -45,6 +45,7 @@ interface ChatSession {
   key: string;
   label: string;
   threadId: string;
+  createdAt: string;
   messages: ChatMessage[];
 }
 
@@ -66,6 +67,7 @@ const treeData = ref<TreeNodeData[]>([]);
 const expandedKeys = ref<string[]>([]);
 // 文件系统能力由 Electron preload 注入，纯浏览器环境下不可用
 const hasFsApi = typeof window !== 'undefined' && !!window.api;
+const hasStoreApi = typeof window !== 'undefined' && !!window.api?.sessions;
 
 const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -111,20 +113,68 @@ const conversationMenu: ConversationsProps['menu'] = (conversation) => ({
   },
 });
 
-function createSession(label = '新会话') {
-  const session: ChatSession = { key: uid(), label, threadId: uid(), messages: [] };
+function sessionMeta(session: ChatSession): SessionMeta {
+  return {
+    id: session.key,
+    title: session.label,
+    createdAt: session.createdAt,
+    updatedAt: new Date().toISOString(),
+    cwd: workingDir.value || undefined,
+  };
+}
+
+async function persistMeta(session: ChatSession) {
+  if (!hasStoreApi) return;
+  try {
+    await window.api.sessions.saveMeta(sessionMeta(session));
+  } catch {
+    // 忽略写入失败，避免影响交互
+  }
+}
+
+async function persistMessage(session: ChatSession, message: ChatMessage) {
+  if (!hasStoreApi) return;
+  try {
+    await window.api.sessions.appendMessage(session.key, {
+      key: message.key,
+      role: message.role,
+      content: message.content,
+      thoughts: message.thoughts,
+    });
+  } catch {
+    // 忽略写入失败，避免影响交互
+  }
+}
+
+async function createSession(label = '新会话') {
+  const id = uid();
+  const session: ChatSession = {
+    key: id,
+    label,
+    threadId: id,
+    createdAt: new Date().toISOString(),
+    messages: [],
+  };
   sessions.value.unshift(session);
   activeKey.value = session.key;
+  await persistMeta(session);
   return session;
 }
 
-function deleteSession(key: string) {
+async function deleteSession(key: string) {
   const index = sessions.value.findIndex((session) => session.key === key);
   if (index === -1) return;
   sessions.value.splice(index, 1);
+  if (hasStoreApi) {
+    try {
+      await window.api.sessions.delete(key);
+    } catch {
+      // 忽略删除失败
+    }
+  }
   const next = sessions.value[0];
   if (!next) {
-    createSession();
+    await createSession();
     return;
   }
   if (activeKey.value === key) activeKey.value = next.key;
@@ -264,7 +314,7 @@ async function handleSubmit(value?: string) {
   if (!text || running.value) return;
 
   draft.value = '';
-  const session = currentSession.value ?? createSession();
+  const session = currentSession.value ?? (await createSession());
   const userMessage: ChatMessage = { key: uid(), role: 'user', content: text, thoughts: [] };
   const aiMessage: ChatMessage = { key: uid(), role: 'ai', content: '', loading: true, thoughts: [] };
   session.messages.push(userMessage, aiMessage);
@@ -272,6 +322,9 @@ async function handleSubmit(value?: string) {
 
   // push 后需从响应式数组中取回代理对象，直接改原始对象不会触发视图更新
   const target = session.messages[session.messages.length - 1] ?? aiMessage;
+
+  await persistMessage(session, userMessage);
+  await persistMeta(session);
 
   running.value = true;
   try {
@@ -283,34 +336,37 @@ async function handleSubmit(value?: string) {
   } finally {
     target.loading = false;
     running.value = false;
+    await persistMessage(session, target);
+    await persistMeta(session);
   }
 }
 
-watch(
-  sessions,
-  (value) => localStorage.setItem(STORAGE_KEY, JSON.stringify(value)),
-  { deep: true },
-);
-
 onMounted(async () => {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    const parsed = raw ? JSON.parse(raw) : [];
-    if (Array.isArray(parsed)) {
-      sessions.value = parsed.map((session: ChatSession) => ({
-        ...session,
-        messages: session.messages.map((message) => ({
-          ...message,
-          loading: false,
-          thoughts: message.thoughts ?? [],
+  if (hasStoreApi) {
+    try {
+      const metas = await window.api.sessions.list();
+      sessions.value = await Promise.all(
+        metas.map(async (meta) => ({
+          key: meta.id,
+          label: meta.title,
+          threadId: meta.id,
+          createdAt: meta.createdAt,
+          messages: (await window.api.sessions.readMessages(meta.id)).map((message) => ({
+            key: message.key,
+            role: message.role,
+            content: message.content,
+            loading: false,
+            thoughts: (message.thoughts ?? []) as ThoughtItem[],
+          })),
         })),
-      }));
+      );
+    } catch {
+      sessions.value = [];
     }
-  } catch {
-    // 忽略损坏的本地缓存
   }
+
   const first = sessions.value[0];
-  if (!first) createSession();
+  if (!first) await createSession();
   else activeKey.value = first.key;
 
   try {
