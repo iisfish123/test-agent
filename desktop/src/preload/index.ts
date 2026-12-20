@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { electronAPI } from "@electron-toolkit/preload";
+import type { SessionMessage, SessionMeta } from "../main/sessionStore";
 
 export interface FsEntry {
   name: string;
@@ -16,6 +17,15 @@ const api = {
   dialog: {
     selectDirectory: (): Promise<string | null> =>
       ipcRenderer.invoke("dialog:selectDirectory")
+  },
+  sessions: {
+    list: (): Promise<SessionMeta[]> => ipcRenderer.invoke("sessions:list"),
+    readMessages: (id: string): Promise<SessionMessage[]> =>
+      ipcRenderer.invoke("sessions:readMessages", id),
+    saveMeta: (meta: SessionMeta): Promise<void> => ipcRenderer.invoke("sessions:saveMeta", meta),
+    appendMessage: (id: string, message: SessionMessage): Promise<void> =>
+      ipcRenderer.invoke("sessions:appendMessage", id, message),
+    delete: (id: string): Promise<void> => ipcRenderer.invoke("sessions:delete", id)
   }
 };
 

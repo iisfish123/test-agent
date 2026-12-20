@@ -8,6 +8,21 @@ export interface FsEntry {
   isDirectory: boolean;
 }
 
+export interface SessionMeta {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  cwd?: string;
+}
+
+export interface SessionMessage {
+  key: string;
+  role: "user" | "ai";
+  content: string;
+  thoughts?: unknown[];
+}
+
 export interface AppApi {
   fs: {
     homeDir: () => Promise<string>;
@@ -15,6 +30,13 @@ export interface AppApi {
   };
   dialog: {
     selectDirectory: () => Promise<string | null>;
+  };
+  sessions: {
+    list: () => Promise<SessionMeta[]>;
+    readMessages: (id: string) => Promise<SessionMessage[]>;
+    saveMeta: (meta: SessionMeta) => Promise<void>;
+    appendMessage: (id: string, message: SessionMessage) => Promise<void>;
+    delete: (id: string) => Promise<void>;
   };
 }
 

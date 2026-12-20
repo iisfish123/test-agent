@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { readdir } from "node:fs/promises";
 import { electronApp, is, optimizer } from "@electron-toolkit/utils";
+import { ensureDataRoot } from "./dataRoot";
+import { SessionStore } from "./sessionStore";
 
 function registerIpcHandlers(): void {
   ipcMain.handle("fs:homeDir", () => homedir());
@@ -26,6 +28,16 @@ function registerIpcHandlers(): void {
     if (result.canceled || !result.filePaths.length) return null;
     return result.filePaths[0];
   });
+
+  const sessions = new SessionStore();
+
+  ipcMain.handle("sessions:list", () => sessions.list());
+  ipcMain.handle("sessions:readMessages", (_event, id: string) => sessions.readMessages(id));
+  ipcMain.handle("sessions:saveMeta", (_event, meta) => sessions.saveMeta(meta));
+  ipcMain.handle("sessions:appendMessage", (_event, id: string, message) =>
+    sessions.appendMessage(id, message)
+  );
+  ipcMain.handle("sessions:delete", (_event, id: string) => sessions.delete(id));
 }
 
 function createWindow(): void {
@@ -53,9 +65,10 @@ function createWindow(): void {
   }
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   electronApp.setAppUserModelId("com.test-agent.desktop");
 
+  await ensureDataRoot();
   registerIpcHandlers();
 
   app.on("browser-window-created", (_, window) => {
