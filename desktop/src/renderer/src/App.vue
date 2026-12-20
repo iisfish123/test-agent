@@ -127,22 +127,24 @@ async function persistMeta(session: ChatSession) {
   if (!hasStoreApi) return;
   try {
     await window.api.sessions.saveMeta(sessionMeta(session));
-  } catch {
-    // 忽略写入失败，避免影响交互
+  } catch (error) {
+    console.error('保存会话元数据失败', error);
   }
 }
 
 async function persistMessage(session: ChatSession, message: ChatMessage) {
   if (!hasStoreApi) return;
   try {
+    // Vue 响应式对象无法通过 Electron IPC 的结构化克隆，需先转为普通对象
+    const thoughts = JSON.parse(JSON.stringify(message.thoughts ?? [])) as ThoughtItem[];
     await window.api.sessions.appendMessage(session.key, {
       key: message.key,
       role: message.role,
       content: message.content,
-      thoughts: message.thoughts,
+      thoughts,
     });
-  } catch {
-    // 忽略写入失败，避免影响交互
+  } catch (error) {
+    console.error('写入会话消息失败', error);
   }
 }
 
