@@ -1,9 +1,11 @@
 import httpx
 from config.config import Config
 from filesystem.local import LocalFileSystem
+from memory.user_profile import UserProfileStore
 
 
 filesystem = LocalFileSystem()
+user_profile = UserProfileStore()
 
 async def web_search(query: str, count: int = 5):
     """
@@ -63,6 +65,29 @@ TOOLS = {
                 }
             },
             "required": ["query"]
+        }
+    },
+    "read_user_profile": {
+        "function": user_profile.read,
+        "description": "读取用户长期画像（memory/user_profile.md）。当需要了解用户偏好、背景或历史约定时调用。",
+        "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": []
+        }
+    },
+    "update_user_profile": {
+        "function": user_profile.write,
+        "description": "覆盖写入用户长期画像（memory/user_profile.md）。当用户表达了值得长期记住的偏好/背景/约定时调用，content 为完整的 Markdown 文本。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "type": "string",
+                    "description": "完整的用户画像 Markdown 内容"
+                }
+            },
+            "required": ["content"]
         }
     },
     "list_dir": {

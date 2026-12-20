@@ -7,6 +7,7 @@ from agent.middleware import Middleware
 from agent.persistence import CheckPointer
 from tools.base import Tool
 from llm.client import call_model_async
+from memory.user_profile import UserProfileStore, compose_system_prompt
 
 class AgentEvent(str, enum.Enum):
     START = "agent_start"
@@ -42,6 +43,11 @@ class Agent:
             for t in self.tools
         ]
 
+    def effective_system_prompt(self) -> str:
+        """在当前 system prompt 基础上拼接用户长期画像。"""
+        profile = UserProfileStore().read()
+        return compose_system_prompt(self.system_prompt, profile)
+
     async def invoke(
         self, 
         user_input: str, 
@@ -72,7 +78,7 @@ class Agent:
 
         # 初始化 context 如果为空
         if not self.context:
-            self.context.append({"role": "system", "content": self.system_prompt})
+            self.context.append({"role": "system", "content": self.effective_system_prompt()})
 
         # 2. 添加用户输入
         self.context.append({"role": "user", "content": user_input})
