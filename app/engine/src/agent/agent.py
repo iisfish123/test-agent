@@ -6,6 +6,7 @@ from agent.types import Message, AgentState
 from agent.middleware import Middleware
 from agent.persistence import CheckPointer
 from tools.base import Tool
+from executor.tool_executor import ToolExecutor
 from llm.client import call_model_async
 from memory.user_profile import UserProfileStore, compose_system_prompt
 
@@ -28,20 +29,11 @@ class Agent:
     max_steps: int = 10
     context: List[Dict[str, Any]] = field(default_factory=list)
     checkPoint: Dict[str, Any] = field(default_factory=dict)
+    executor: Optional[ToolExecutor] = None
 
     def build_schemas(self) -> List[Dict[str, Any]]:
         """构建工具的 JSON Schema 列表"""
-        return [
-            {
-                "type": "function",
-                "function": {
-                    "name": t.name,
-                    "description": t.description,
-                    "parameters": t.parameters
-                }
-            }
-            for t in self.tools
-        ]
+        return [t.to_openai_schema() for t in self.tools]
 
     def effective_system_prompt(self) -> str:
         """在当前 system prompt 基础上拼接用户长期画像。"""
@@ -106,27 +98,27 @@ class Agent:
                 return final_answer
 
             # 4. 执行工具调用
+            executor = self.executor or ToolExecutor(tools=self.tools)
             for tool_call in tool_calls:
                 t_name = tool_call["function"]["name"]
                 t_args_str = tool_call["function"]["arguments"]
                 t_args = json.loads(t_args_str)
-                
-                await emit(AgentEvent.TOOL_START, {"tool_name": t_name, "arguments": t_args})
-                
-                # 查找并执行工具
-                try:
-                    tool = next((t for t in self.tools if t.name == t_name), None)
-                    if not tool:
-                        result = {"error": f"Tool {t_name} not found"}
-                    else:
-                        result = await tool(**t_args)
-                except Exception as e:
-                    result = {"error": str(e)}
-                
-                await emit(AgentEvent.TOOL_END, {"tool_name": t_name, "output": result})
-                
-                self.context.append({
-                    "role": "tool",
-                    "tool_call_id": tool_call["id"],
-                    "content": json.dumps(result, ensure_ascii=False)
-                })
+
+                await emit(
+                    AgentEvent.TOOL_START, {"tool_name": t_name, "arguments": t_args}
+                )
+
+                result = await executor.execute(t_name, t_args)
+
+                await emit(
+                    AgentEvent.TOOL_END,
+                    {"tool_name": t_name, "output": result.model_dump()},
+                )
+
+                self.context.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tool_call["id"],
+                        "content": json.dumps(result.model_dump(), ensure_ascii=False),
+                    }
+                )
