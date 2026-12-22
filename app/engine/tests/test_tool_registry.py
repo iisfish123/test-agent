@@ -10,7 +10,7 @@ sys.path.append(
 
 from tools.base import Tool
 from tools.errors import ToolNotFoundError
-from tools.registry import all_tools, get, register
+from tools.registry import all_tools, get, register, reset
 
 
 class DummyParams(BaseModel):
@@ -38,3 +38,14 @@ def test_register_then_get():
 def test_get_missing_raises():
     with pytest.raises(ToolNotFoundError):
         get("no_such_tool")
+
+
+def test_reset_removes_registered_tools():
+    dummy = DummyTool()
+    register(dummy)
+    assert "dummy" in {t.name for t in all_tools()}
+
+    reset()
+    assert "dummy" not in {t.name for t in all_tools()}
+    with pytest.raises(ToolNotFoundError):
+        get("dummy")
