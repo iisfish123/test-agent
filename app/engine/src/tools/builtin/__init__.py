@@ -1,1 +1,11 @@
-# builtin 工具包：导入其子模块会触发 @tool 自注册。
+from tools.builtin import (  # noqa: F401
+    edit_file,
+    glob_files,
+    grep_text,
+    list_dir,
+    read_file,
+    read_user_profile,
+    update_user_profile,
+    web_search,
+    write_file,
+)
