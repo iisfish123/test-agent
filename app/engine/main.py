@@ -10,23 +10,14 @@ load_dotenv()
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
 
 from agent.agent import Agent
-from tools.wrapper import FunctionTool
-from tools.registry import TOOLS
+from tools.registry import get_tools
 
 async def main():
     try:
-        # 1. 初始化工具 (使用包装器将同步函数转换为异步协议)
-        agent_tools = []
-        for name, tool_info in TOOLS.items():
-            agent_tools.append(FunctionTool(
-                func=tool_info["function"],
-                name=name,
-                description=tool_info["description"],
-                parameters=tool_info["parameters"]
-            ))
+        # 1. 初始化工具（单一入口）
+        agent_tools = get_tools()
 
-        
-            # 2. 实例化 Agent
+        # 2. 实例化 Agent
         agent = Agent(tools=agent_tools)
         while True:
             # 3. 测试查询

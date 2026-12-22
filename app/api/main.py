@@ -21,8 +21,7 @@ if engine_src not in sys.path:
     sys.path.append(engine_src)
 
 from agent.agent import Agent, AgentEvent
-from tools.registry import TOOLS
-from tools.wrapper import FunctionTool
+from tools.registry import get_tools
 
 # 初始化日志
 logging.basicConfig(level=logging.INFO)
@@ -43,16 +42,8 @@ class ChatRequest(BaseModel):
     message: str
     thread_id: str = "default"
 
-# 组装工具
-agent_tools = [
-    FunctionTool(
-        func=t["function"],
-        name=name,
-        description=t["description"],
-        parameters=t["parameters"]
-    )
-    for name, t in TOOLS.items()
-]
+# 组装工具（单一入口，@tool 已自注册）
+agent_tools = get_tools()
 
 @app.post("/api/chat")
 async def chat(request: ChatRequest):
