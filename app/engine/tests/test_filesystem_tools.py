@@ -6,9 +6,11 @@ import sys
 import os
 sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
+from executor.tool_executor import ToolExecutor
 from filesystem.local import LocalFileSystem
-from tools.registry import TOOLS
-from tools.wrapper import FunctionTool
+from memory.user_profile import UserProfileStore
+from tools.context import ToolContext
+from tools.registry import get_tools
 
 
 def test_local_filesystem_reads_writes_edits_lists_globs_and_greps(tmp_path: Path):
@@ -60,24 +62,21 @@ def test_local_filesystem_requires_absolute_paths(tmp_path: Path):
 
 @pytest.mark.asyncio
 async def test_filesystem_tools_are_registered_and_callable(tmp_path: Path):
+    executor = ToolExecutor(
+        ctx=ToolContext(filesystem=LocalFileSystem(), user_profile=UserProfileStore())
+    )
     file_path = tmp_path / "agent.txt"
 
-    write_tool = FunctionTool(
-        func=TOOLS["write_file"]["function"],
-        name="write_file",
-        description=TOOLS["write_file"]["description"],
-        parameters=TOOLS["write_file"]["parameters"],
+    write_result = await executor.execute(
+        "write_file", {"path": str(file_path), "content": "tool content"}
     )
-    read_tool = FunctionTool(
-        func=TOOLS["read_file"]["function"],
-        name="read_file",
-        description=TOOLS["read_file"]["description"],
-        parameters=TOOLS["read_file"]["parameters"],
-    )
+    assert write_result.ok is True
 
-    await write_tool(path=str(file_path), content="tool content")
-    assert await read_tool(path=str(file_path)) == "tool content"
+    read_result = await executor.execute("read_file", {"path": str(file_path)})
+    assert read_result.ok is True
+    assert read_result.output == "tool content"
 
+    names = {t.name for t in get_tools()}
     for tool_name in [
         "list_dir",
         "glob_files",
@@ -86,6 +85,4 @@ async def test_filesystem_tools_are_registered_and_callable(tmp_path: Path):
         "write_file",
         "edit_file",
     ]:
-        assert tool_name in TOOLS
-        assert "function" in TOOLS[tool_name]
-        assert "parameters" in TOOLS[tool_name]
+        assert tool_name in names

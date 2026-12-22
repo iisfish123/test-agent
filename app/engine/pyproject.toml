@@ -15,7 +15,7 @@ dependencies = [
 
 [tool.setuptools]
 package-dir = {"" = "src"}
-packages = ["agent", "tools", "llm", "filesystem", "config", "executor", "memory"]
+packages = ["agent", "tools", "tools.builtin", "llm", "filesystem", "config", "executor", "memory"]
 
 [build-system]
 requires = ["setuptools>=61.0"]

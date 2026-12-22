@@ -2,6 +2,8 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
 from memory.user_profile import UserProfileStore, compose_system_prompt
@@ -32,23 +34,29 @@ def test_compose_prompt_with_profile_appends_section():
     assert "偏好简洁" in result
 
 
-from tools.registry import TOOLS
+from executor.tool_executor import ToolExecutor
+from filesystem.local import LocalFileSystem
+from tools.context import ToolContext
+from tools.registry import get_tools
 
 
-def test_user_profile_tools_are_registered_and_callable(tmp_path: Path, monkeypatch):
-    import tools.registry as registry
+@pytest.mark.asyncio
+async def test_user_profile_tools_are_registered_and_callable(tmp_path: Path):
+    store = UserProfileStore(path=tmp_path / "user_profile.md")
+    executor = ToolExecutor(
+        ctx=ToolContext(filesystem=LocalFileSystem(), user_profile=store)
+    )
 
-    monkeypatch.setattr(registry.user_profile, "path", tmp_path / "user_profile.md")
+    names = {t.name for t in get_tools()}
+    assert {"read_user_profile", "update_user_profile"} <= names
 
-    for name in ["read_user_profile", "update_user_profile"]:
-        assert name in TOOLS
-        assert "parameters" in TOOLS[name]
+    write_result = await executor.execute("update_user_profile", {"content": "画像A"})
+    assert write_result.ok is True
 
-    TOOLS["update_user_profile"]["function"](content="画像A")
-    assert TOOLS["read_user_profile"]["function"]() == "画像A"
+    read_result = await executor.execute("read_user_profile", {})
+    assert read_result.ok is True
+    assert read_result.output == "画像A"
 
-
-import pytest
 
 from agent.agent import Agent
 
