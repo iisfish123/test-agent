@@ -1,6 +1,6 @@
 import asyncio
 import inspect
-from typing import Any, Callable, Set, TypeVar
+from typing import Any, Callable
 
 from pydantic import BaseModel
 
@@ -8,8 +8,6 @@ from .base import Tool
 from .context import ToolContext
 from .registry import register
 from .result import ToolResult
-
-P = TypeVar("P", bound=BaseModel)
 
 
 class _ToolErrorHandler:
@@ -31,7 +29,7 @@ class FunctionTool(Tool[BaseModel]):
         name: str,
         description: str,
         params_model: type[BaseModel],
-        kwonly: Set[str],
+        kwonly: set[str],
         is_async: bool,
     ) -> None:
         self.func = func
