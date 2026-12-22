@@ -7,6 +7,10 @@ import pytest
 sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
 from memory.user_profile import UserProfileStore, compose_system_prompt
+from executor.tool_executor import ToolExecutor
+from filesystem.local import LocalFileSystem
+from tools.context import ToolContext
+from tools.registry import get_tools
 
 
 def test_read_returns_none_when_file_missing(tmp_path: Path):
@@ -32,12 +36,6 @@ def test_compose_prompt_with_profile_appends_section():
     result = compose_system_prompt("BASE", "  偏好简洁  ")
     assert result.startswith("BASE")
     assert "偏好简洁" in result
-
-
-from executor.tool_executor import ToolExecutor
-from filesystem.local import LocalFileSystem
-from tools.context import ToolContext
-from tools.registry import get_tools
 
 
 @pytest.mark.asyncio

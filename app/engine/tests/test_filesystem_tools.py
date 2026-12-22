@@ -63,7 +63,10 @@ def test_local_filesystem_requires_absolute_paths(tmp_path: Path):
 @pytest.mark.asyncio
 async def test_filesystem_tools_are_registered_and_callable(tmp_path: Path):
     executor = ToolExecutor(
-        ctx=ToolContext(filesystem=LocalFileSystem(), user_profile=UserProfileStore())
+        ctx=ToolContext(
+            filesystem=LocalFileSystem(),
+            user_profile=UserProfileStore(path=tmp_path / "user_profile.md"),
+        )
     )
     file_path = tmp_path / "agent.txt"
 
