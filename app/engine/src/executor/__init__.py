@@ -1,3 +1,3 @@
-from .tool_executor import execute_tool
+from .tool_executor import ToolExecutor
 
-__all__ = ["execute_tool"]
+__all__ = ["ToolExecutor"]

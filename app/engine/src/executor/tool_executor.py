@@ -1,21 +1,55 @@
-from tools.registry import TOOLS
+import asyncio
+from typing import Any, Dict, List, Optional
 
-def execute_tool(name: str, arguments: dict):
-    """
-    执行指定的工具。
-    
-    Args:
-        name: 工具名称
-        arguments: 工具参数字典
-        
-    Returns:
-        工具执行结果
-    """
-    if name not in TOOLS:
-        raise ValueError(f"Unknown tool: {name}")
+from pydantic import ValidationError
 
-    # 生产环境应在这里做参数 Schema 校验、
-    # 权限检查、调用次数限制和审计。
-    func = TOOLS[name]["function"]
+from filesystem.local import LocalFileSystem
+from memory.user_profile import UserProfileStore
+from tools.base import Tool
+from tools.context import ToolContext
+from tools.errors import ToolTimeoutError, ToolValidationError
+from tools.registry import get_tools
+from tools.result import ToolResult
 
-    return func(**arguments)
+DEFAULT_TIMEOUT = 60.0
+
+
+class ToolExecutor:
+    """工具唯一执行通道：查找 → 校验 → 超时 → 执行 → 异常归一。"""
+
+    def __init__(
+        self,
+        tools: Optional[List[Tool]] = None,
+        ctx: Optional[ToolContext] = None,
+        timeout: float = DEFAULT_TIMEOUT,
+    ) -> None:
+        tool_list = tools if tools is not None else get_tools()
+        self._tools: Dict[str, Tool] = {t.name: t for t in tool_list}
+        self._ctx = ctx or ToolContext(
+            filesystem=LocalFileSystem(), user_profile=UserProfileStore()
+        )
+        self._timeout = timeout
+
+    async def execute(self, name: str, arguments: Dict[str, Any]) -> ToolResult:
+        tool = self._tools.get(name)
+        if tool is None:
+            return ToolResult.failure(
+                f"Tool not found: {name}", error_type="ToolNotFoundError"
+            )
+
+        try:
+            try:
+                params = tool.Params.model_validate(arguments)
+            except ValidationError as exc:
+                raise ToolValidationError(str(exc)) from exc
+
+            # 权限钩子（预留）：此处在执行前做权限判定
+            return await asyncio.wait_for(
+                tool.aexecute(params, ctx=self._ctx), timeout=self._timeout
+            )
+        except asyncio.TimeoutError:
+            return tool.handle_error(
+                ToolTimeoutError(f"Tool {name} timed out after {self._timeout}s")
+            )
+        except Exception as exc:  # noqa: BLE001 - 统一归一为 ToolResult
+            return tool.handle_error(exc)
