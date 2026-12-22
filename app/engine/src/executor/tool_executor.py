@@ -7,7 +7,7 @@ from filesystem.local import LocalFileSystem
 from memory.user_profile import UserProfileStore
 from tools.base import Tool
 from tools.context import ToolContext
-from tools.errors import ToolTimeoutError, ToolValidationError
+from tools.errors import ToolNotFoundError, ToolTimeoutError, ToolValidationError
 from tools.registry import get_tools
 from tools.result import ToolResult
 
@@ -34,7 +34,7 @@ class ToolExecutor:
         tool = self._tools.get(name)
         if tool is None:
             return ToolResult.failure(
-                f"Tool not found: {name}", error_type="ToolNotFoundError"
+                f"Tool not found: {name}", error_type=ToolNotFoundError.__name__
             )
 
         try:
