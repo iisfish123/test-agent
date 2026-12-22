@@ -37,6 +37,17 @@ class UserOnlyTool(DummyTool):
     name = "user_only"
 
 
+@pytest.fixture(autouse=True)
+def _isolate_registry():
+    """本模块会调用 reset() 清空全局注册表；测试后恢复快照（并保证 builtin 仍在，builtin 为常驻工具），
+    避免影响其它测试模块在导入期注册的工具。"""
+    snapshot = dict(registry._REGISTRY)
+    yield
+    registry._REGISTRY.clear()
+    registry._REGISTRY.update(snapshot)
+    registry._REGISTRY.update(registry._BUILTIN_TOOLS)
+
+
 def test_register_then_get():
     dummy = DummyTool()
     register(dummy)
