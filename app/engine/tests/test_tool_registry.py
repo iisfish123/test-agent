@@ -8,6 +8,7 @@ sys.path.append(
     os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
 )
 
+from tools import registry
 from tools.base import Tool
 from tools.errors import ToolNotFoundError
 from tools.registry import all_tools, get, register, reset
@@ -26,6 +27,14 @@ class DummyTool(Tool[DummyParams]):
         from tools.result import ToolResult
 
         return ToolResult.success(None)
+
+
+class SnapBuiltinTool(DummyTool):
+    name = "snap_builtin"
+
+
+class UserOnlyTool(DummyTool):
+    name = "user_only"
 
 
 def test_register_then_get():
@@ -49,3 +58,17 @@ def test_reset_removes_registered_tools():
     assert "dummy" not in {t.name for t in all_tools()}
     with pytest.raises(ToolNotFoundError):
         get("dummy")
+
+
+def test_reset_restores_builtin_snapshot(monkeypatch):
+    builtin_tool = SnapBuiltinTool()
+    monkeypatch.setitem(registry._BUILTIN_TOOLS, builtin_tool.name, builtin_tool)
+
+    register(UserOnlyTool())
+    assert "user_only" in {t.name for t in all_tools()}
+
+    reset()
+
+    names = {t.name for t in all_tools()}
+    assert builtin_tool.name in names
+    assert "user_only" not in names
