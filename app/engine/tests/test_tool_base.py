@@ -69,3 +69,24 @@ def test_to_openai_schema_uses_pydantic():
     assert schema["function"]["name"] == "sync_echo"
     assert schema["function"]["description"] == "回显文本"
     assert schema["function"]["parameters"]["properties"]["text"]["type"] == "string"
+
+
+def test_async_tool_sync_execute_bridge(ctx):
+    result = AsyncEchoTool().execute(EchoParams(text="hi"), ctx=ctx)
+    assert result.ok is True
+    assert result.output == "HI"
+
+
+@pytest.mark.asyncio
+async def test_execute_inside_running_loop_raises(ctx):
+    with pytest.raises(RuntimeError, match="aexecute"):
+        AsyncEchoTool().execute(EchoParams(text="hi"), ctx=ctx)
+
+
+def test_subclass_must_implement_a_side():
+    with pytest.raises(TypeError):
+
+        class NeitherTool(Tool[EchoParams]):
+            name = "neither"
+            description = "什么都不实现"
+            Params = EchoParams

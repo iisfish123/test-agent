@@ -20,13 +20,26 @@ class Tool(ABC, Generic[P]):
     description: str
     Params: ClassVar[type[BaseModel]]
 
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        overrides_sync = cls.execute is not Tool.execute
+        overrides_async = cls.aexecute is not Tool.aexecute
+        if not overrides_sync and not overrides_async:
+            raise TypeError(f"{cls.__name__} 必须至少实现 execute 或 aexecute 之一")
+
     async def aexecute(self, params: P, *, ctx: ToolContext) -> ToolResult:
         # 默认桥接到同步实现，避免阻塞事件循环
-        return await asyncio.to_thread(lambda: self.execute(params, ctx=ctx))
+        return await asyncio.to_thread(self.execute, params, ctx=ctx)
 
     def execute(self, params: P, *, ctx: ToolContext) -> ToolResult:
-        # 默认桥接到异步实现
-        return asyncio.run(self.aexecute(params, ctx=ctx))
+        # 默认桥接到异步实现；仅在“无运行中事件循环”的同步上下文可用
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(self.aexecute(params, ctx=ctx))
+        raise RuntimeError(
+            "在运行中的事件循环里不能调用同步 execute，请改用 aexecute"
+        )
 
     def handle_error(self, exc: Exception) -> ToolResult:
         """默认把任意异常归一为 ok=False 的结果；子类可重载。"""
